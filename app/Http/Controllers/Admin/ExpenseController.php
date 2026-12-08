@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\Expense;
 use Illuminate\Http\Request;
 
@@ -10,8 +11,9 @@ class ExpenseController extends Controller
 {
     public function index()
     {
-        $expenses = Expense::orderBy('expense_date', 'desc')->get();
-        return view('Admin.Expense.index', compact('expenses'));
+        $expenses = Expense::with('branch')->orderBy('expense_date', 'desc')->get();
+        $branches = Branch::all();
+        return view('Admin.Expense.index', compact('expenses', 'branches'));
     }
 
     public function create()
@@ -23,16 +25,19 @@ class ExpenseController extends Controller
     {
         $request->validate(
             [
+                'branch_id' => 'required|exists:branches,id',
                 'date' => 'required|date',
                 'amount' => 'required|numeric',
             ],
             [
+                'branch_id.required' => 'Branch is required',
                 'date.required' => 'Date is required',
                 'amount.required' => 'Amount is required',
             ]
         );
 
         $data = [
+            'branch_id' => $request->branch_id,
             'expense_date' => $request->date,
             'expense_amount' => $request->amount,
         ];
@@ -64,16 +69,19 @@ class ExpenseController extends Controller
 
         $request->validate(
             [
+                'branch_id' => 'required|exists:branches,id',
                 'date' => 'required|date',
                 'amount' => 'required|numeric',
             ],
             [
+                'branch_id.required' => 'Branch is required',
                 'date.required' => 'Date is required',
                 'amount.required' => 'Amount is required',
             ]
         );
 
         $expense->update([
+            'branch_id' => $request->branch_id,
             'expense_date' => $request->date,
             'expense_amount' => $request->amount,
         ]);

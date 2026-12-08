@@ -10,6 +10,7 @@ class CollectionSummary extends Model
     protected $primaryKey = 'collection_sum_id';
 
     protected $fillable = [
+        'branch_id',
         'previous_date',
         'previous_total_paidamount',
         'current_date',

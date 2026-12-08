@@ -42,16 +42,25 @@ class DailyReportController extends Controller
         $selectedDate = $request->monthlydue_date ?? $today;
         $date = Carbon::parse($selectedDate);
 
-        // Find existing summary for the selected date (if any)
+        // Find existing summary for the selected date and branch (if any)
         $existingSummary = CollectionSummary::whereDate(
             'current_date',
             $date->toDateString()
+        )->when(
+            $branchId,
+            fn($q) => $q->where('branch_id', $branchId),
+            fn($q) => $q->whereNull('branch_id')
         )->where(function ($q) {
             $q->whereNull('report_type')->orWhere('report_type', 'daily');
         })->first();
 
-        // Find the latest previous daily collection summary before the selected date (e.g. Saturday if today is Monday)
+        // Find the latest previous daily collection summary before the selected date for this branch
         $previousSummary = CollectionSummary::whereDate('current_date', '<', $date->toDateString())
+            ->when(
+                $branchId,
+                fn($q) => $q->where('branch_id', $branchId),
+                fn($q) => $q->whereNull('branch_id')
+            )
             ->where(function ($q) {
                 $q->whereNull('report_type')->orWhere('report_type', 'daily');
             })
@@ -73,21 +82,19 @@ class DailyReportController extends Controller
 
         $previousDateLabel = $previousDate->format('d-m-Y');
         $previousDateYmd = $previousDate->toDateString();
-        // Get EMI collections for the selected date (for individual records table)
+        // Get EMI collections paid on the selected date (for individual records table)
         $emiCollections = Emicollection::with([
             'clientname','branch','routename',
             'loanassign.loan',
             'details' => function ($query) use ($date) {
-                $query->whereDate('due_date', $date->toDateString())
-                    ->orWhereDate('paid_date', $date->toDateString());
+                $query->whereDate('paid_date', $date->toDateString());
             }
         ])->when($branchId, function ($query) use ($branchId) {
             $query->whereHas('loanassign', function ($q) use ($branchId) {
                 $q->where('branch_id', $branchId);
             });
         })->whereHas('details', function ($query) use ($date) {
-            $query->whereDate('due_date', $date->toDateString())
-                ->orWhereDate('paid_date', $date->toDateString());
+            $query->whereDate('paid_date', $date->toDateString());
         })->orderBy('id', 'desc')->get();
 
 
@@ -96,22 +103,24 @@ class DailyReportController extends Controller
             'clientname',
             'loanassign.loan',
             'details' => function ($query) use ($previousDate) {
-
-                $query->whereDate('due_date', $previousDate->format('Y-m-d'))
-                    ->orWhereDate('paid_date', $previousDate->format('Y-m-d'));
+                $query->whereDate('paid_date', $previousDate->format('Y-m-d'));
             }
         ])->when($branchId, function ($query) use ($branchId) {
             $query->whereHas('loanassign', function ($q) use ($branchId) {
                 $q->where('branch_id', $branchId);
             });
         })->whereHas('details', function ($query) use ($previousDate) {
-
-            $query->whereDate('due_date', $previousDate->format('Y-m-d'))
-                ->orWhereDate('paid_date', $previousDate->format('Y-m-d'));
+            $query->whereDate('paid_date', $previousDate->format('Y-m-d'));
         })->get();
         // 1. Current Day Collection Amount Logic
-        // Sum of all EMI payments made today
-        $currentPayments = EmicollectionDetail::whereDate('paid_date', $date->toDateString())->sum('paid_amount');
+        // Sum of all EMI payments made today (filtered by branch when selected)
+        $currentPayments = EmicollectionDetail::whereDate('paid_date', $date->toDateString())
+            ->when($branchId, function ($query) use ($branchId) {
+                $query->whereHas('emiCollection.loanassign', function ($q) use ($branchId) {
+                    $q->where('branch_id', $branchId);
+                });
+            })
+            ->sum('paid_amount');
 
         // Upfront Deductions (Interest/Fees kept by the system when giving loans today)
         $currentUpfrontDeductions = LoanAssign::whereDate('created_at', $date->toDateString())
@@ -131,8 +140,14 @@ class DailyReportController extends Controller
         $currentCollection = $currentPayments + $currentUpfrontDeductions;
 
         // 2. Previous Collection Amount (Starting Balance)
-        // Previous EMI Payments
-        $prevPaymentsTotal = EmicollectionDetail::whereDate('paid_date', '<', $date->toDateString())->sum('paid_amount');
+        // Previous EMI Payments (filtered by branch when selected)
+        $prevPaymentsTotal = EmicollectionDetail::whereDate('paid_date', '<', $date->toDateString())
+            ->when($branchId, function ($query) use ($branchId) {
+                $query->whereHas('emiCollection.loanassign', function ($q) use ($branchId) {
+                    $q->where('branch_id', $branchId);
+                });
+            })
+            ->sum('paid_amount');
 
         // Previous Upfront Deductions
         $prevUpfrontTotal = LoanAssign::whereDate('created_at', '<', $date->toDateString())
@@ -163,30 +178,22 @@ class DailyReportController extends Controller
         // 3. Total Amount (Carry Forward + Today's Collection)
         $totalAmount = $previousCollection + $currentCollection;
 
-        // 4. Expenses Amount Current Day
-        // First check expense table current date record
-        $expenseExists = Expense::whereDate('expense_date', $date->toDateString())
-            ->exists();
+        // 4. Expenses Amount Current Day (filtered by branch when selected)
+        $expenseQuery = Expense::whereDate('expense_date', $date->toDateString())
+            ->when($branchId, fn($q) => $q->where('branch_id', $branchId));
 
-        if ($expenseExists) {
-
-            // Get from expense table
-            $totalExpenses = Expense::whereDate('expense_date', $date->toDateString())
-                ->sum('expense_amount');
-
+        if ($expenseQuery->exists()) {
+            $totalExpenses = (clone $expenseQuery)->sum('expense_amount');
         } else {
-
-            // If no expense record means get from collection summary table
-            $totalExpenses = CollectionSummary::whereDate(
-                'current_date',
-                $date->toDateString()
-            )
-                ->value('expense_amount_currentdate') ?? 0;
+            $totalExpenses = $existingSummary->expense_amount_currentdate ?? 0;
         }
 
         // 5. Total Loan Amount (Gross) today
-        // First check loan assign table current date record
+        // First check loan assign table current date record (filtered by branch when selected)
         $loanExists = LoanAssign::whereDate('created_at', $date->toDateString())
+            ->when($branchId, function ($query) use ($branchId) {
+                $query->where('branch_id', $branchId);
+            })
             ->exists();
 
         if ($loanExists) {
@@ -207,10 +214,14 @@ class DailyReportController extends Controller
 
         } else {
 
-            // If no loan records means get from collection summary table
+            // If no loan records means get from collection summary table for this branch
             $summary = CollectionSummary::whereDate(
                 'current_date',
                 $date->toDateString()
+            )->when(
+                $branchId,
+                fn($q) => $q->where('branch_id', $branchId),
+                fn($q) => $q->whereNull('branch_id')
             )->first();
 
             $totalLoanAmountToday = $summary->total_loanamount ?? 0;

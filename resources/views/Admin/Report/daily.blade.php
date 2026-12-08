@@ -26,7 +26,7 @@
                                     <select name="branch_id" id="branch_id" class="form-control" required>
                                         <option value="">Select Branch</option>
                                         @foreach($getbranches as $branch)
-                                            <option value="{{ $branch->id }}" {{ old('branch_id') == $branch->id ? 'selected' : '' }}>
+                                            <option value="{{ $branch->id }}" {{ old('branch_id', $branchId ?? '') == $branch->id ? 'selected' : '' }}>
                                                 {{ $branch->branch_name }}
                                             </option>
                                         @endforeach
@@ -227,6 +227,7 @@
                                         <form method="POST" action="{{ route('admin.collection-summary.save') }}" class="p-3">
                                             @csrf
                                             <input type="hidden" name="report_type" value="daily">
+                                            <input type="hidden" name="branch_id" value="{{ $branchId ?? '' }}">
                                             <div class="row g-2">
                                                 <div class="col-md-6">
                                                     <label class="form-label mb-1">Previous Date</label>
@@ -306,11 +307,21 @@
                         </div>
  @php
 // Use the fully qualified class name instead of 'use' statement
- $alreadyExists = \App\Models\CollectionSummary::where('current_date', $selectedDateYmd)->first();
+ $alreadyExists = \App\Models\CollectionSummary::whereDate('current_date', $selectedDateYmd)
+     ->when(
+         $branchId ?? null,
+         fn($q) => $q->where('branch_id', $branchId),
+         fn($q) => $q->whereNull('branch_id')
+     )
+     ->where(function ($q) {
+         $q->whereNull('report_type')->orWhere('report_type', 'daily');
+     })
+     ->first();
 
  if (!$alreadyExists) {
      $summary = new \App\Models\CollectionSummary();
-    $summary->report_type = 'daily';
+     $summary->branch_id = $branchId ?? null;
+     $summary->report_type = 'daily';
      $summary->previous_date = $previousDateYmd;
      $summary->previous_total_paidamount = $previous_totalpaidamount;
      $summary->current_date = $selectedDateYmd;
@@ -318,13 +329,13 @@
      $summary->total_amount = $totalamt;
      $summary->total_loan = $totalLoansTodayCount;
      $summary->total_loanamount = $totalLoanAmountToday;
-    $summary->expense_amount_currentdate = $totalExpenses;
-    $summary->md_fund_in = $md_fund_in;
-    $summary->md_fund_out = $md_fund_out;
-    $summary->final_balance_amount = $finalbalanceamt;
+     $summary->expense_amount_currentdate = $totalExpenses;
+     $summary->md_fund_in = $md_fund_in;
+     $summary->md_fund_out = $md_fund_out;
+     $summary->final_balance_amount = $finalbalanceamt;
 
-    $summary->save();
-}
+     $summary->save();
+ }
 @endphp
 
                         <!-- Summary Cards (Quick Stats) -->

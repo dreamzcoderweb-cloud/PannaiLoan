@@ -26,6 +26,7 @@
                             <thead class="table-primary">
                                 <tr>
                                     <th>S.No</th>
+                                    <th>Branch</th>
                                     <th>Date</th>
                                     <th>Amount</th>
                                     @canany(['expense-edit', 'expense-delete'])
@@ -37,6 +38,7 @@
                                 @foreach ($expenses as $item)
                                     <tr id="row_{{ $item->id }}">
                                         <td>{{ $loop->iteration }}</td>
+                                        <td>{{ $item->branch->branch_name ?? 'N/A' }}</td>
                                         <td>{{ $item->expense_date ? $item->expense_date->format('d-m-Y') : '' }}</td>
                                         <td>{{ number_format($item->expense_amount, 2) }}</td>
                                         @canany(['expense-edit', 'expense-delete'])
@@ -72,6 +74,16 @@
                     <div class="modal-body">
                         <input type="hidden" id="expense_id" name="expense_id">
                         <div class="mb-3">
+                            <label class="form-label">Branch <span class="text-danger">*</span></label>
+                            <select class="form-control" name="branch_id" id="expense_branch_id" required>
+                                <option value="">Select Branch</option>
+                                @foreach($branches as $branch)
+                                    <option value="{{ $branch->id }}">{{ $branch->branch_name }}</option>
+                                @endforeach
+                            </select>
+                            <span class="text-danger error-text branch_id_error"></span>
+                        </div>
+                        <div class="mb-3">
                             <label class="form-label">Expense Date <span class="text-danger">*</span></label>
                             <input type="date" class="form-control" name="date" id="expense_date" required>
                             <span class="text-danger error-text date_error"></span>
@@ -106,7 +118,7 @@
             $('#expenseTable').DataTable().destroy();
         }
         $('#expenseTable').DataTable({
-             "order": [[1, "desc"]]
+             "order": [[2, "desc"]]
         });
     });
 
@@ -125,6 +137,7 @@
             type: "GET",
             success: function(response) {
                 $('#expense_id').val(response.id);
+                $('#expense_branch_id').val(response.branch_id ?? '');
                 
                 let dateVal = response.expense_date;
                 if(typeof dateVal === 'string') {
